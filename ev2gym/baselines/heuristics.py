@@ -262,3 +262,37 @@ class ChargeAsFastAsPossibleToDesiredCapacity():
                 counter += 1
 
         return action_list
+
+class FixedScheduleBaseline:
+    '''
+    Fixed schedule charging policy:
+    Starts charging all connected EVs at a fixed hour.
+    '''
+    algo_name = "Fixed Schedule (User Defined)"
+
+    def __init__(self, start_hour=18, timescale=15, sim_start_hour=0, verbose=False, **kwargs):
+        self.verbose = verbose
+        self.start_hour = start_hour
+        self.time_per_step_min = timescale
+
+        self.step_to_start = ((start_hour - sim_start_hour) * 60) // self.time_per_step_min
+        if self.step_to_start < 0:
+            self.step_to_start += 24 * 60 // self.time_per_step_min  # wrap-around for next day
+
+
+    def get_action(self, env) -> np.ndarray:
+        action_list = np.zeros(env.number_of_ports)
+        port_index = 0
+
+        if env.current_step >= self.step_to_start:
+            for cs in env.charging_stations:
+                for port in range(cs.n_ports):
+                    ev = cs.evs_connected[port]
+                    if ev is not None and ev.get_soc() < 1.0:
+                        action_list[port_index] = 1.0  # Full power (normalized)
+                    port_index += 1
+
+        if self.verbose:
+            print(f"[FixedSchedule] Step {env.current_step}, start@step {self.step_to_start}, action: {action_list}")
+
+        return action_list

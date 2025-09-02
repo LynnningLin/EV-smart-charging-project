@@ -6,10 +6,11 @@ from stable_baselines3.common.callbacks import EvalCallback
 from sb3_contrib import TQC, TRPO, ARS, RecurrentPPO
 
 from ev2gym.models.ev2gym_env import EV2Gym
-from ev2gym.rl_agent.reward import SquaredTrackingErrorReward, ProfitMax_TrPenalty_UserIncentives
+from ev2gym.rl_agent.reward import SquaredTrackingErrorReward, ProfitMax_TrPenalty_UserIncentives, EmissionAwareReward, EmissionAwareReward_Simple
 from ev2gym.rl_agent.reward import profit_maximization
+import torch
 
-from ev2gym.rl_agent.state import V2G_profit_max, PublicPST, V2G_profit_max_loads
+from ev2gym.rl_agent.state import V2G_profit_max, PublicPST, V2G_profit_max_loads, BusinessPSTwithMoreKnowledge, EmissionAwareStateWithPVandWindForecast
 
 import gymnasium as gym
 import argparse
@@ -17,6 +18,8 @@ import wandb
 from wandb.integration.sb3 import WandbCallback
 import os
 import yaml
+import numpy as np
+import json
 
 if __name__ == "__main__":
 
@@ -45,8 +48,8 @@ if __name__ == "__main__":
         state_function = PublicPST
         group_name = f'{config["number_of_charging_stations"]}cs_PublicPST'
     elif config_file == "ev2gym/example_config_files/V2GProfitPlusLoads.yaml":
-        reward_function = ProfitMax_TrPenalty_UserIncentives
-        state_function = V2G_profit_max_loads
+        reward_function = EmissionAwareReward_Simple
+        state_function = EmissionAwareStateWithPVandWindForecast
         group_name = f'{config["number_of_charging_stations"]}cs_V2GProfitPlusLoads'
                 
     run_name += f'{algorithm}_{reward_function.__name__}_{state_function.__name__}'
@@ -65,6 +68,7 @@ if __name__ == "__main__":
                               'generate_rnd_game': True,
                               'reward_function': reward_function,
                               'state_function': state_function,
+                            #   'load_from_replay_path': 'replay/replay_sim_2025_07_06_098506.pkl',
                               })
 
     env = gym.make('evs-v0')
@@ -110,12 +114,12 @@ if __name__ == "__main__":
         model = ARS("MlpPolicy", env, verbose=1,
                     device=device, tensorboard_log="./logs/")
     elif algorithm == "rppo":
-        model = RecurrentPPO("MlpLstmPolicy", env, verbose=1,
+        model = RecurrentPPO("MlpLstmPolicy", env, verbose=1, 
                              device=device, tensorboard_log="./logs/")
     else:
         raise ValueError("Unknown algorithm")
 
-    model.learn(total_timesteps=4_000_000,
+    model.learn(total_timesteps=4_000_000, # use 4000,000 for training
                 progress_bar=True,
                 callback=[
                     WandbCallback(
@@ -130,7 +134,7 @@ if __name__ == "__main__":
     obs = env.reset()
 
     stats = []
-    for i in range(96*1000):
+    for i in range(96*1000): #96*1000
 
         action, _states = model.predict(obs, deterministic=True)
         obs, reward, done, info = env.step(action)
@@ -150,6 +154,16 @@ if __name__ == "__main__":
         [i[0]['total_profits'] for i in stats])/len(stats))
     print("total_energy_charged: ", sum(
         [i[0]['total_energy_charged'] for i in stats])/len(stats))
+    print('Average CO2 emissions: {:.2f} kg'.format(sum([i[0]['total_co2_emission'] for i in stats])/len(stats)))
+    print("solar_self_consumption_ratio: ", 
+        np.mean([i[0]['solar_self_consumption_ratio'] for i in stats]))
+
+    print("wind_self_consumption_ratio: ", 
+        np.mean([i[0]['wind_self_consumption_ratio'] for i in stats]))
+
+    print("average_rv_ratio: ", 
+        np.mean([i[0]['average_rv_ratio'] for i in stats]))
+
     print("total_energy_discharged: ", sum(
         [i[0]['total_energy_discharged'] for i in stats])/len(stats))
     print("average_user_satisfaction: ", sum(
@@ -167,6 +181,10 @@ if __name__ == "__main__":
     run.log({
         "test/total_ev_served": sum([i[0]['total_ev_served'] for i in stats])/len(stats),
         "test/total_profits": sum([i[0]['total_profits'] for i in stats])/len(stats),
+        'test/total_co2_emission': sum([i[0]['total_co2_emission'] for i in stats])/len(stats),
+        "test/solar_self_consumption_ratio": np.mean([i[0]['solar_self_consumption_ratio'] for i in stats]),
+        "test/wind_self_consumption_ratio": np.mean([i[0]['wind_self_consumption_ratio'] for i in stats]),
+        "test/average_rv_ratio": np.mean([i[0]['average_rv_ratio'] for i in stats]),
         "test/total_energy_charged": sum([i[0]['total_energy_charged'] for i in stats])/len(stats),
         "test/total_energy_discharged": sum([i[0]['total_energy_discharged'] for i in stats])/len(stats),
         "test/average_user_satisfaction": sum([i[0]['average_user_satisfaction'] for i in stats])/len
@@ -181,3 +199,31 @@ if __name__ == "__main__":
     })
 
     run.finish()
+
+# Prepare average stats
+avg_stats = {
+    "algorithm": algorithm,
+    "run_name": run_name,
+    "group": group_name,
+    "total_ev_served": sum([i[0]['total_ev_served'] for i in stats]) / len(stats),
+    "total_profits": sum([i[0]['total_profits'] for i in stats]) / len(stats),
+    "total_energy_charged": sum([i[0]['total_energy_charged'] for i in stats]) / len(stats),
+    "total_co2_emission": sum([i[0]['total_co2_emission'] for i in stats]) / len(stats),
+    "solar_self_consumption_ratio": sum([i[0]['solar_self_consumption_ratio'] for i in stats]) / len(stats),
+    "wind_self_consumption_ratio": sum([i[0]['wind_self_consumption_ratio'] for i in stats]) / len(stats),
+    "average_rv_ratio": sum([i[0]['average_rv_ratio'] for i in stats]) / len(stats),
+    "total_energy_discharged": sum([i[0]['total_energy_discharged'] for i in stats]) / len(stats),
+    "average_user_satisfaction": sum([i[0]['average_user_satisfaction'] for i in stats]) / len(stats),
+    "power_tracker_violation": sum([i[0]['power_tracker_violation'] for i in stats]) / len(stats),
+    "tracking_error": sum([i[0]['tracking_error'] for i in stats]) / len(stats),
+    "energy_user_satisfaction": sum([i[0]['energy_user_satisfaction'] for i in stats]) / len(stats),
+    "total_transformer_overload": sum([i[0]['total_transformer_overload'] for i in stats]) / len(stats),
+    "reward": sum([i[0]['episode']['r'] for i in stats]) / len(stats)
+}
+
+# Save to JSON
+save_path = f"./saved_models/{group_name}/{run_name}_eval_stats.json"
+with open(save_path, 'w') as f:
+    json.dump(avg_stats, f, indent=4)
+
+print(f"✅ Saved average evaluation stats to {save_path}")

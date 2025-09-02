@@ -14,12 +14,13 @@ import random
 from copy import deepcopy
 import yaml
 import json
+import pandas as pd
 
 # from .grid import Grid
 from ev2gym.models.replay import EvCityReplay
 from ev2gym.visuals.plots import ev_city_plot, visualize_step
 from ev2gym.utilities.utils import get_statistics, print_statistics, calculate_charge_power_potential
-from ev2gym.utilities.loaders import load_ev_spawn_scenarios, load_power_setpoints, load_transformers, load_ev_charger_profiles, load_ev_profiles, load_electricity_prices
+from ev2gym.utilities.loaders import load_ev_spawn_scenarios, load_power_setpoints, load_transformers, load_ev_charger_profiles, load_ev_profiles, load_electricity_prices, generate_co2_emissions
 from ev2gym.visuals.render import Renderer
 
 from ev2gym.rl_agent.reward import SquaredTrackingErrorReward
@@ -226,6 +227,9 @@ class EV2Gym(gym.Env):
         self.current_power_usage = np.zeros(self.simulation_length)
         self.charge_power_potential = np.zeros(self.simulation_length)
 
+        self.emission_factors = generate_co2_emissions(self) 
+        
+
         self.init_statistic_variables()
 
         # Variable showing whether the simulation is done or not
@@ -343,6 +347,10 @@ class EV2Gym(gym.Env):
         self.current_ev_arrived = 0
         self.current_evs_parked = 0
 
+        self.total_solar_available = 0.0
+        self.total_wind_available = 0.0
+        self.total_co2_emission = 0  # in kg
+
         self.previous_power_usage = self.current_power_usage
         self.current_power_usage = np.zeros(self.simulation_length)
 
@@ -359,6 +367,8 @@ class EV2Gym(gym.Env):
             [self.number_of_transformers, self.simulation_length])
 
         self.tr_solar_power = np.zeros(
+            [self.number_of_transformers, self.simulation_length])
+        self.tr_wind_power = np.zeros(
             [self.number_of_transformers, self.simulation_length])
 
         # self.port_power = np.zeros([self.number_of_ports,
@@ -389,6 +399,21 @@ class EV2Gym(gym.Env):
                                       for i in range(self.number_of_ports)
                                       for j in range(self.cs)})
 
+            self.port_co2_emission = np.zeros([self.number_of_ports,
+                                               self.cs,
+                                               self.simulation_length],
+                                              dtype=np.float16)
+            
+            self.port_solar_share = np.zeros([
+                                                self.number_of_ports,
+                                                self.cs,
+                                                self.simulation_length],
+                                                dtype=np.float16)
+            self.port_wind_share = np.zeros([
+                                                self.number_of_ports,
+                                                self.cs,
+                                                self.simulation_length],
+                                                dtype=np.float16)
         self.done = False
 
     def step(self, actions, visualize=False):
@@ -494,6 +519,8 @@ class EV2Gym(gym.Env):
                                       total_invalid_action_punishment)
         else:
             cost = None
+
+        self.total_co2_emission = np.sum(self.port_co2_emission[:, :self.current_step + 1])  # in kg
 
         if visualize:
             visualize_step(self)
@@ -601,31 +628,58 @@ class EV2Gym(gym.Env):
                                      self.current_step] = tr.inflexible_load[self.current_step]
             self.tr_solar_power[tr.id,
                                 self.current_step] = tr.solar_power[self.current_step]
+            self.tr_wind_power[tr.id,
+                              self.current_step] = tr.wind_power[self.current_step]
 
-        for cs in self.charging_stations:
-            self.cs_power[cs.id, self.current_step] = cs.current_power_output
-            self.cs_current[cs.id, self.current_step] = cs.current_total_amps
+        if not self.lightweight_plots:
+            for cs in self.charging_stations:
+                self.cs_power[cs.id, self.current_step] = cs.current_power_output
+                self.cs_current[cs.id, self.current_step] = cs.current_total_amps
+                tr_id = cs.connected_transformer
+                solar_available_kWh = -self.tr_solar_power[tr_id, self.current_step]  # solar is negative, flip sign
+                wind_available_kWh = -self.tr_wind_power[tr_id, self.current_step]  # wind is negative, flip sign
 
-            for port in range(cs.n_ports):
-                if not self.lightweight_plots:
-                    self.port_current_signal[port, cs.id,
-                                             self.current_step] = cs.current_signal[port]
-                ev = cs.evs_connected[port]
-                if ev is not None and not self.lightweight_plots:
-                    # self.port_power[port, cs.id,
-                    #                 self.current_step] = ev.current_energy
-                    self.port_current[port, cs.id,
-                                      self.current_step] = ev.actual_current
+                total_ev_energy = 0
+                ev_energies = []
 
-                    self.port_energy_level[port, cs.id,
-                                           self.current_step] = ev.current_capacity/ev.battery_capacity
+                for port in range(cs.n_ports):
+                    ev = cs.evs_connected[port]
+                    self.port_current_signal[port, cs.id, self.current_step] = cs.current_signal[port]
+                    if ev is not None:
+                        self.port_current[port, cs.id, self.current_step] = ev.actual_current
+                        self.port_energy_level[port, cs.id, self.current_step] = ev.current_capacity / ev.battery_capacity
+                        energy_kWh = (ev.actual_current * cs.voltage * self.timescale / 60) / 1000
+                        energy_kWh = max(energy_kWh, 0)
+                        ev_energies.append((port, energy_kWh))
+                        total_ev_energy += energy_kWh
+                    else:
+                        ev_energies.append((port, 0))
 
-            for ev in self.departing_evs:
-                if not self.lightweight_plots:
-                    self.port_energy_level[ev.id, ev.location, self.current_step] = \
-                        ev.current_capacity/ev.battery_capacity
-                    self.port_current[ev.id, ev.location,
-                                      self.current_step] = ev.actual_current
+                for port, energy_kWh in ev_energies:
+                    ev = cs.evs_connected[port]
+                    if ev is not None:
+                        if total_ev_energy > 0:
+                            raw_solar_share = (energy_kWh / total_ev_energy) * solar_available_kWh
+                            solar_share = min(raw_solar_share, energy_kWh)
+                            wind_share = min((energy_kWh / total_ev_energy) * wind_available_kWh, energy_kWh)
+                            self.port_wind_share[port, cs.id, self.current_step] = wind_share
+                        else:
+                            solar_share = 0
+                            wind_share = 0
+
+                        grid_energy = max(energy_kWh - solar_share - wind_share, 0)
+                        if self.current_step < len(self.emission_factors):
+                            emission_factor = self.emission_factors[self.current_step] / 1000  # gCO₂ → kgCO₂
+                        else:
+                            emission_factor = 0
+
+                        co2 = grid_energy * emission_factor
+
+                        self.port_co2_emission[port, cs.id, self.current_step] = co2
+                        self.port_solar_share[port, cs.id, self.current_step] = solar_share
+                        self.port_wind_share[port, cs.id, self.current_step] = wind_share
+
+                        
 
     def _step_date(self):
         '''Steps the simulation date by one timestep'''

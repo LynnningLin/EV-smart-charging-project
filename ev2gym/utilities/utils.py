@@ -61,6 +61,23 @@ def get_statistics(env) -> Dict:
         e_max = ev.max_energy_AFAP
         energy_user_satisfaction[i] = (e_actual / e_max) * 100
         total_steps_min_emergency_battery_capacity_violation += ev.min_emergency_battery_capacity_metric
+    
+    # solar/wind self-consumption ratio
+    solar_used = env.port_solar_share.sum()
+    wind_used = env.port_wind_share.sum()
+
+    solar_available = -env.tr_solar_power[env.tr_solar_power < 0].sum()
+    wind_available = -env.tr_wind_power[env.tr_wind_power < 0].sum()
+
+    solar_self_consumption_ratio = solar_used / solar_available if solar_available > 0 else 0
+    wind_self_consumption_ratio = wind_used / wind_available if wind_available > 0 else 0
+    average_rv_ratio = (solar_used + wind_used) / total_energy_charged if total_energy_charged > 0 else 0
+
+    # total solar and wind energy from transformers
+    total_solar_energy_generated = -env.tr_solar_power[env.tr_solar_power < 0].sum() * env.timescale / 60  # kWh
+    total_wind_energy_generated = -env.tr_wind_power[env.tr_wind_power < 0].sum() * env.timescale / 60  # kWh
+
+    
 
     stats = {'total_ev_served': total_ev_served,
              'total_profits': total_profits,
@@ -79,6 +96,10 @@ def get_statistics(env) -> Dict:
              'battery_degradation_calendar': battery_degradation_calendar,
              'battery_degradation_cycling': battery_degradation_cycling,
              'total_reward': env.total_reward,
+             'total_co2_emission': env.total_co2_emission,
+             'total_solar_energy_generated': total_solar_energy_generated,
+             'total_wind_energy_generated': total_wind_energy_generated,    
+             'average_rv_ratio': average_rv_ratio,
              }
 
     if env.eval_mode != "optimal" and env.replay is not None:
@@ -101,6 +122,7 @@ def print_statistics(env) -> None:
 
     total_ev_served = stats['total_ev_served']
     total_profits = stats['total_profits']
+    total_co2_emission = stats['total_co2_emission']
     total_energy_charged = stats['total_energy_charged']
     total_energy_discharged = stats['total_energy_discharged']
     average_user_satisfaction = stats['average_user_satisfaction']
@@ -132,6 +154,7 @@ def print_statistics(env) -> None:
     print(
         f'  - Power Tracking squared error: {tracking_error:.2f}, Power Violation: {power_tracker_violation:.2f} kW')
     print(f' - Actual Energy Tracking error: {energy_tracking_error:.2f} kW')
+    print(f'  - Total CO₂ emissions: {total_co2_emission:.2f} kg')
     print(
         f'  - Mean energy user satisfaction: {energy_user_satisfaction:.2f} % | Min: {min_energy_user_satisfaction:.2f} %')
     print(

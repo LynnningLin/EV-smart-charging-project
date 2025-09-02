@@ -2,10 +2,11 @@
 '''
 
 import math
+import numpy as np
 
 def SquaredTrackingErrorReward(env,*args):
     '''This reward function is the squared tracking error that uses the minimum of the power setpoints and the charge power potential
-    The reward is negative'''
+    The reward is negative''' 
     
     reward = - (min(env.power_setpoints[env.current_step-1], env.charge_power_potential[env.current_step-1]) -
         env.current_power_usage[env.current_step-1])**2
@@ -83,6 +84,81 @@ def profit_maximization(env, total_costs, user_satisfaction_list, *args):
         # reward -= 100 * (1 - score)
         reward -= 100 * math.exp(-10*score)
     
+    return reward
+
+def EmissionAwareReward(env, *args):
+    """
+    Reward that aligns with co2 minimization and PV usage.
+    """
+
+    # Basic stats
+    energy_served = max(env.current_power_usage[env.current_step - 1], 0) / 1000  # kWh
+    energy_discharged = abs(min(env.current_power_usage[env.current_step - 1], 0)) / 1000  # kWh
+
+    # How much CO2 emitted this step
+    step_co2 = env.total_co2_emission
+
+    # CO2 per kWh charged (higher is worse)
+    co2_per_kWh = step_co2 / max(energy_served, 0.1)
+
+    # Fraction of EVs satisfied
+    fraction_served = env.current_ev_departed / max(1, env.current_ev_arrived)
+
+    # Use explicit satisfaction if you have it
+
+
+
+    user_satisfaction_list = args[1] if args else []
+    satisfaction = (
+        sum(user_satisfaction_list) / max(1, len(user_satisfaction_list))
+        if user_satisfaction_list else 1.0
+    )
+
+    reward = (
+        +5.0 * fraction_served
+        + 2.0 * energy_served
+        - 10.0 * co2_per_kWh * energy_served
+        - 2.0 * energy_discharged
+    )
+
+    # Add strong penalty if satisfaction is poor
+    if fraction_served < 0.8:
+        reward -= 20.0 * (0.8 - fraction_served)
+    if satisfaction < 0.8:
+        reward -= 100.0 * (0.8 - satisfaction)
+
+    return reward
+
+def EmissionAwareReward_Simple(env, *args):
+    """
+    Reward that directly encourages using PV instead of just penalizing CO₂.
+    """
+    energy_served = max(env.current_power_usage[env.current_step - 1], 0) / 1000  # kWh
+    energy_discharged = abs(min(env.current_power_usage[env.current_step - 1], 0)) / 1000  # kWh
+
+    # # Sum total solar energy used this step
+    # total_solar_used = 0.0
+    # for cs in env.charging_stations:
+    #     for port in range(cs.n_ports):
+    #         total_solar_used += env.port_solar_share[port, cs.id, env.current_step - 1]  # already tracked
+    # How much CO2 emitted this step
+    step_co2 = env.total_co2_emission
+
+    # CO2 per kWh charged (higher is worse)
+    co2_per_kWh = step_co2 / max(energy_served, 0.1)
+    reward = (
+        - 50.0 * energy_discharged
+        - 5.0 * co2_per_kWh * energy_served
+    )
+    user_satisfaction_list = args[1] if args else []
+    
+    # Average satisfaction
+    if len(user_satisfaction_list) > 0:
+        satisfaction = np.mean(user_satisfaction_list)
+    else:
+        satisfaction = 0
+    if satisfaction < 0.8:
+            reward -= 50.0 * (0.8 - satisfaction)
     return reward
 
 

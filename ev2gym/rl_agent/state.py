@@ -189,7 +189,7 @@ def BusinessPSTwithMoreKnowledge(env, *args):
                                       #EV.min_ac_charge_power*1000 /
                                       #(cs.voltage*math.sqrt(cs.phases)),
                                       EV.time_of_arrival / env.simulation_length,  # time of arrival
-                                      EV.etime_of_departure / env.simulation_length,  # time of departure
+                                      EV.time_of_departure / env.simulation_length,  # time of departure
                                       EV.get_soc(),  # soc
                                       #(EV.etime_of_departure - env.current_step) \
                                       #  / env.simulation_length, #remaining time
@@ -211,3 +211,72 @@ def BusinessPSTwithMoreKnowledge(env, *args):
     np.set_printoptions(suppress=True)
 
     return state
+
+def EmissionAwareStateWithPVandWindForecast(env, *args):
+    """
+    State function for emission-aware smart charging.
+    Now includes:
+    - Current time step t
+    - Last-period total power usage
+    - Current inflexible loads, PV, and Wind per transformer
+    - Forecasts of inflexible loads, PV, and Wind for next H steps
+    - Emission factor forecast
+    - Current SoC and time to departure for each EV
+    """
+    import numpy as np
+
+    horizon = 20  # Lookahead steps
+    state = []
+
+    step = min(env.current_step, env.simulation_length - 1)
+
+    # (1) Raw time step
+    state.append(step)
+
+    # (2) Last-period total power usage
+    last_power = env.current_power_usage[step - 1] if step > 0 else 0.0
+    state.append(last_power)
+
+    for tr in env.transformers:
+        infl_load = tr.inflexible_load[step] if step < len(tr.inflexible_load) else 0.0
+        solar = tr.solar_power[step] if step < len(tr.solar_power) else 0.0
+        wind = tr.wind_power[step] if step < len(tr.wind_power) else 0.0
+
+        state.append(infl_load / 100)
+        state.append(solar / 100)
+        state.append(wind / 100)
+
+        # Forecasts
+        loads, pv = tr.get_load_pv_forecast(step=step, horizon=horizon)
+        _, wind_forecast = tr.get_load_wind_forecast(step=step, horizon=horizon)
+
+        # Safety pad to match horizon
+        if len(loads) < horizon:
+            loads = np.pad(loads, (0, horizon - len(loads)))
+        if len(pv) < horizon:
+            pv = np.pad(pv, (0, horizon - len(pv)))
+        if len(wind_forecast) < horizon:
+            wind_forecast = np.pad(wind_forecast, (0, horizon - len(wind_forecast)))
+
+        state.extend(loads / 100)
+        state.extend(pv / 100)
+        state.extend(wind_forecast / 100)
+
+    # Emission factor forecast
+    future_emissions = env.emission_factors[step:step + horizon]
+    if len(future_emissions) < horizon:
+        future_emissions = np.pad(future_emissions, (0, horizon - len(future_emissions)))
+    state.extend(future_emissions / 1000)  # kgCO₂/kWh
+
+    # EV-level signals
+    for cs in env.charging_stations:
+        for ev in cs.evs_connected:
+            if ev is not None:
+                soc = ev.get_soc()
+                time_to_departure = max(ev.time_of_departure - step, 0)
+                state.append(soc)
+                state.append(time_to_departure)
+            else:
+                state.extend([0.0, 0.0])
+
+    return np.array(state)

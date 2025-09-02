@@ -28,6 +28,7 @@ class eMPC_V2G_v2(MPC):
 
         self.na = self.n_ports
         self.nb = 2 * self.na
+        self.emission_factors = env.emission_factors 
 
     def get_action(self, env):
         """
@@ -62,9 +63,12 @@ class eMPC_V2G_v2(MPC):
             f = []
 
             for i in range(self.control_horizon):
-                for j in range(self.n_ports):
-                    f.append(self.T * self.ch_prices[t + i])
-                    f.append(-self.T * self.disch_prices[t + i])
+                index = min(t + i, len(self.emission_factors) - 1)
+                emission_factor = self.emission_factors[index] / 1000
+
+                for j in range(self.na):
+                    f.append(self.T * emission_factor)  # charge
+                    f.append(-self.T * emission_factor) # discharge
 
             f = np.array(f).reshape(-1)
 
@@ -87,6 +91,46 @@ class eMPC_V2G_v2(MPC):
             SOCav = model.addMVar(self.EV_number, vtype=GRB.CONTINUOUS, name="SOCav")
             d_cyc = model.addMVar(self.EV_number, vtype=GRB.CONTINUOUS, name="d_cyc")
             d_cal = model.addMVar(self.EV_number, vtype=GRB.CONTINUOUS, name="d_cal")
+
+            # # Initial SoC = actual env SoC
+            # for i in range(self.n_ports):
+            #     model.addConstr(SoC[i] == self.x_next[i], name=f"SoC_init_{i}")
+
+            # # SoC updates across the horizon
+            # for timestep in range(h - 1):
+            #     for i in range(self.n_ports):
+            #         SoC_k = SoC[timestep * n + i]
+            #         SoC_k1 = SoC[(timestep + 1) * n + i]
+
+            #         charge = u[timestep * nb + i * 2]
+            #         discharge = u[timestep * nb + i * 2 + 1]
+
+            #         net_power = (charge * self.ch_eff - discharge / self.disch_eff)
+
+            #         model.addConstr(
+            #             SoC_k1 == SoC_k + self.T * net_power,
+            #             name=f"SoC_update_ev{i}_t{timestep}"
+            #         )
+            # for i in range(self.EV_number):
+            #     dep_time = self.departure_times[i]
+
+            #     # Only enforce for EVs that depart inside the horizon
+            #     if dep_time >= t and dep_time <= t + h:
+            #         timestep_to_check = dep_time - t
+            #         timestep_to_check = max(0, min(h - 1, timestep_to_check))
+
+            #         SoC_index = timestep_to_check * self.na + self.ev_locations[i]
+            #         target_SoC = 0.8 * self.ev_max_batt[i]
+
+            #         if self.verbose:
+            #             print(f"[SoC final constraint] EV {i} departs at {dep_time}, "
+            #                 f"checking at step {timestep_to_check}, "
+            #                 f"SoC_index={SoC_index}, "
+            #                 f"target_SoC={target_SoC:.2f}")
+
+            #         model.addConstr(SoC[SoC_index] >= target_SoC,
+            #                         name=f"final_SoC_EV_{i}_step_{SoC_index}")
+
 
 
             # Constraints
@@ -276,6 +320,7 @@ class eMPC_G2V_v2(MPC):
 
         self.na = self.n_ports
         self.nb = self.na
+        self.emission_factors = env.emission_factors 
 
     def get_action(self, env):
         """
@@ -305,8 +350,10 @@ class eMPC_G2V_v2(MPC):
         # Generate the min cost function
         f = []
         for i in range(self.control_horizon):
+            index = min(t + i, len(self.emission_factors) - 1)
+            emission_factor = self.emission_factors[index] / 1000  # convert to kg/kWh
             for j in range(self.n_ports):
-                f.append(self.T * self.ch_prices[t + i])
+                f.append(self.T * emission_factor)  # multiply by timestep duration (hours)
 
         f = np.array(f).reshape(-1)
 

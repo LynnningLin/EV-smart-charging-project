@@ -15,6 +15,7 @@ from ev2gym.models import ev2gym_env
 
 from ev2gym.baselines.heuristics import RoundRobin, ChargeAsLateAsPossible, ChargeAsFastAsPossible
 from ev2gym.baselines.heuristics import ChargeAsFastAsPossibleToDesiredCapacity
+from ev2gym.baselines.heuristics import FixedScheduleBaseline
 
 from ev2gym.baselines.mpc.ocmf_mpc import OCMF_V2G, OCMF_G2V
 from ev2gym.baselines.mpc.eMPC import eMPC_V2G, eMPC_G2V
@@ -32,13 +33,25 @@ from ev2gym.rl_agent.state import V2G_profit_max, PublicPST, V2G_profit_max_load
 
 from ev2gym.visuals.evaluator_plot import plot_total_power, plot_comparable_EV_SoC
 from ev2gym.visuals.evaluator_plot import plot_total_power_V2G, plot_actual_power_vs_setpoint
-from ev2gym.visuals.evaluator_plot import plot_comparable_EV_SoC_single, plot_prices
+from ev2gym.visuals.evaluator_plot import plot_comparable_EV_SoC_single, plot_prices, plot_comparable_EV_CO2
 
 import gymnasium as gym
 import torch
+import csv
 
-def evaluator():
+def load_emission_factors(csv_path="ev2gym/data/co2_emission_factors_dummy.csv"):
+    emission_factors = []
+    with open(csv_path, "r") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            emission_factors.append(float(row["emission_factor"]))
+    return emission_factors
+
+def evaluator(env, agent):
     device = "cuda" if torch.cuda.is_available() else "cpu"
+    now = datetime.datetime.now().strftime("%Y_%m_%d_%H%M%S")
+    result_dir = f"./results/sim_{now}"
+    os.makedirs(result_dir, exist_ok=True)
 
     args = arg_parser()
     config = yaml.load(open(args.config_file, 'r'), Loader=yaml.FullLoader)
@@ -46,6 +59,15 @@ def evaluator():
     number_of_charging_stations = config["number_of_charging_stations"]
     n_transformers = config["number_of_transformers"]
     timescale = config["timescale"]
+    # Load CO₂ emission factors
+    emission_factors = load_emission_factors()
+    # Pad emission factors if the simulation is longer than the profile
+    if len(emission_factors) < env.simulation_length:
+        padding_length = env.simulation_length - len(emission_factors)
+        emission_factors += [emission_factors[-1]] * padding_length
+
+    delta_t = timescale / 60  # Convert minutes to hours
+
     simulation_length = config["simulation_length"]
 
     n_test_cycles = args.n_test_cycles
@@ -115,13 +137,14 @@ def evaluator():
     algorithms = [
         ChargeAsFastAsPossible,
         ChargeAsLateAsPossible,
-        # PPO, A2C, DDPG, SAC, TD3, TQC, TRPO, ARS, RecurrentPPO,
-        # SAC,
+        PPO, A2C, DDPG, SAC, TD3, TQC, TRPO, ARS, RecurrentPPO,
+        SAC,
         # TQC,
         # # TD3,
         # # ARS,
         # # RecurrentPPO,
         RoundRobin,
+        FixedScheduleBaseline,
         # eMPC_V2G,
         # # V2GProfitMaxLoadsOracle,
         # V2GProfitMaxOracleGB,
@@ -245,6 +268,8 @@ def evaluator():
 
             rewards = []
 
+            last_energy = 0
+            total_co2_emission = 0
             for i in range(simulation_length):
                 print(f' Step {i+1}/{simulation_length} -- {algorithm}')
                 ################# Evaluation ##############################
@@ -259,6 +284,22 @@ def evaluator():
                     actions = model.get_action(env=env)
                     new_state, reward, done, _, stats = env.step(
                         actions, visualize=False)  # takes action
+                # Calculate power and CO2
+                energy_now = stats.get('total_energy_charged', 0)
+                step_energy = energy_now - last_energy
+                last_energy = energy_now
+
+                power = step_energy / delta_t  # Power in kW
+                co2 = emission_factors[i] * power * delta_t  # Total CO2 in grams
+                total_co2_emission += co2
+
+                print(f"Step {i}: Power = {power:.2f} kW, CO2 = {co2:.2f} g")
+
+                env.co2_emissions.append(co2)
+
+
+                stats['total_co2_emission'] = total_co2_emission
+
                 ############################################################
 
                 rewards.append(reward)
@@ -282,6 +323,7 @@ def evaluator():
                                             'battery_degradation_calendar': stats['battery_degradation_calendar'],
                                             'battery_degradation_cycling': stats['battery_degradation_cycling'],
                                             'total_reward': sum(rewards),
+                                            'total_co2_emission': total_co2_emission,
                                             'time': time.time() - timer,
                                             # 'time_gb': model.total_exec_time,
                                             }, index=[counter])
@@ -297,6 +339,8 @@ def evaluator():
                     plot_results_dict[algorithm.__name__] = deepcopy(env)
 
                     break
+                                
+            print(f"✅ Total CO2 Emissions for this simulation: {total_co2_emission:.2f} g")
 
     # save the plot_results_dict to a pickle file
     with open(save_path + 'plot_results_dict.pkl', 'wb') as f:
@@ -351,6 +395,11 @@ def evaluator():
     plot_prices(results_path=save_path + 'plot_results_dict.pkl',
                 save_path=save_path,
                 algorithm_names=algorithm_names)
+    
+    plot_comparable_EV_CO2(results_path=save_path + 'plot_results_dict.pkl',
+                        save_path=save_path,
+                        algorithm_names=algorithm_names)
+
 
 if __name__ == "__main__":
     evaluator()

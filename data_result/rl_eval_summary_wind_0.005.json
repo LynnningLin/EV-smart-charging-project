@@ -1,0 +1,41 @@
+{
+    "average_results": {
+        "episode": 5.5,
+        "total_ev_spawned": 19.9,
+        "total_ev_served": 19.9,
+        "total_profits": 3.866592308183453,
+        "total_co2_emission": 8.515625,
+        "total_energy_demand": -21.822778701782227,
+        "total_energy_charged": 355.5255967448443,
+        "total_energy_discharged": 388.6073565232655,
+        "average_user_satisfaction": 0.5199868863419135,
+        "power_tracker_violation": 54.64261930181616,
+        "tracking_error": 173811.7565141784,
+        "energy_user_satisfaction": 52.33516543704773,
+        "total_transformer_overload": 6.830503700075612,
+        "total_wind_energy_generated": 37.27971449661287,
+        "total_solar_energy_generated": 0.0,
+        "average_rv_ratio": 0.4952975200589271,
+        "reward": 0.0
+    },
+    "std_results": {
+        "episode": 3.0276503540974917,
+        "total_ev_spawned": 2.7264140062238043,
+        "total_ev_served": 2.7264140062238043,
+        "total_profits": 9.414620894289266,
+        "total_co2_emission": 13.6328125,
+        "total_energy_demand": 40.7214241027832,
+        "total_energy_charged": 82.69121924079322,
+        "total_energy_discharged": 81.47354846578725,
+        "average_user_satisfaction": 0.0408225758578277,
+        "power_tracker_violation": 33.63033403764547,
+        "tracking_error": 53666.58090601184,
+        "energy_user_satisfaction": 4.213133878076805,
+        "total_transformer_overload": 12.175096135892607,
+        "total_wind_energy_generated": 10.107368012424022,
+        "total_solar_energy_generated": 0.0,
+        "average_rv_ratio": 0.09643508507766309,
+        "reward": 0.0
+    },
+    "n_episodes": 10
+}

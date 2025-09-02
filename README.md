@@ -308,7 +308,7 @@ If you use this code in your research, please cite as:
   journal={IEEE Transactions on Intelligent Transportation Systems}, 
   title={EV2Gym: A Flexible V2G Simulator for EV Smart Charging Research and Benchmarking}, 
   year={2025},
-  volume={26},
+  volume={26},`
   number={2},
   pages={2410-2421},
   keywords={Vehicle-to-grid;Smart charging;Optimization;Benchmark testing;Batteries;Data models;Schedules;Reinforcement learning;Prediction algorithms;Power transformers;Electric vehicle optimization;gym environment;reinforcement learning;mathematical programming;model predictive control (MPC)},

@@ -73,6 +73,7 @@ def ev_city_plot(env):
         plt.rcParams['font.family'] = ['serif']
         
         counter = 1
+        colors = ['#99C1C8', '#F0B38E'] 
         dim_x = int(np.ceil(np.sqrt(env.cs)))
         dim_y = int(np.ceil(env.cs/dim_x))
         for cs in env.charging_stations:
@@ -98,20 +99,25 @@ def ev_city_plot(env):
                     y = np.concatenate(
                         [np.zeros(t_arr), y, np.zeros(len(df) - t_dep)])
 
-                    plt.step(df.index, y, where='post')
+                    plt.step(df.index, y, where='post',color=colors[i % 2])
                     plt.fill_between(df.index,
                                      y,
                                      step='post',
                                      alpha=0.7,
-                                     label=f'EV {i}, Port {port}')
+                                     label=f'EV {i}, Port {port}', color=colors[i % 2])
 
-            plt.title(f'Charging Station {cs.id}', fontsize=24)
-            plt.xlabel(f'Time', fontsize=24)
-            plt.ylabel('State of Charge (0-1)', fontsize=24)
+            plt.title(f'Charging Station {cs.id}', fontsize=16)
+            plt.xlabel(f'Time', fontsize=16)
+            plt.ylabel('State of Charge (0-1)', fontsize=16)
             plt.xlim([env.sim_starting_date, env.sim_date])
-            plt.xticks(ticks=date_range_print,
-                       labels=[f'{d.hour:2d}:{d.minute:02d}' for d in date_range_print], rotation=45,
-                       fontsize=22)
+            # plt.xticks(ticks=date_range_print,
+            #            labels=[f'{d.hour:2d}:{d.minute:02d}' for d in date_range_print], rotation=45,
+            #            fontsize=22)
+            xticks = pd.date_range(start=env.sim_starting_date, end=env.sim_date, freq="6H")  # Every 6 hours
+            xtick_labels = [f'{d.hour:02d}:00' for d in xticks]
+
+            plt.xticks(ticks=xticks, labels=xtick_labels, rotation=0, fontsize=14)
+
             # if len(env.port_arrival[f'{cs.id}.{port}']) < 6:
             if dim_x < 3:
                 plt.legend()
@@ -120,13 +126,49 @@ def ev_city_plot(env):
 
         plt.tight_layout()
         # Save plt to html
-        fig_name = f'results/{env.sim_name}/EV_Energy_Level.png'  # .html
+        fig_name = f'results/{env.sim_name}/EV_Energy_Level.pdf'  # .html
         # plt.show()
         # save in pdf format
-        plt.savefig(fig_name, format='png',  # svg
+        plt.savefig(fig_name, format='pdf',  # svg
                     dpi=60, bbox_inches='tight')
         
         plt.close('all')
+
+        # === New: Plot CO2 Emission per Port (grams) ===
+        plt.figure(figsize=(20, 17))
+        counter = 1
+        for cs in env.charging_stations:
+            plt.subplot(dim_x, dim_y, counter)
+            df = pd.DataFrame([], index=date_range)
+
+            for port in range(cs.n_ports):
+                df[port] = env.port_co2_emission[port, cs.id, :] * 1000  # Convert to grams
+
+            df.loc[df.index[-1] + datetime.timedelta(minutes=env.timescale)] = df.iloc[-1]
+
+            for port in range(cs.n_ports):
+                for i, (t_arr, t_dep) in enumerate(env.port_arrival[f'{cs.id}.{port}']):
+                    t_dep = t_dep + 1
+                    if t_dep > len(df):
+                        t_dep = len(df)
+                    y = df[port].values.T[t_arr:t_dep]
+                    y = np.concatenate([np.zeros(t_arr), y, np.zeros(len(df) - t_dep)])
+                    plt.step(df.index, y, where='post')
+
+            plt.title(f'CO₂ per Port - CS {cs.id}', fontsize=24)
+            plt.xlabel('Time', fontsize=24)
+            plt.ylabel('CO₂ Emission (g)', fontsize=24)
+            plt.xticks(ticks=date_range_print,
+                    labels=[f'{d.hour:2d}:{d.minute:02d}' for d in date_range_print],
+                    rotation=45, fontsize=22)
+            plt.grid(True, which='minor', axis='both')
+            counter += 1
+
+        plt.tight_layout()
+        fig_name = f'results/{env.sim_name}/EV_CO2_Emission.pdf'
+        plt.savefig(fig_name, format='pdf', dpi=60, bbox_inches='tight')
+        plt.close('all')
+        
         # Plot the charging and discharging prices
         plt.figure(figsize=(20, 17))
 

@@ -164,7 +164,7 @@ def generate_pv_generation(env) -> np.ndarray:
 
     # Load the data
     data_path = pkg_resources.resource_filename(
-        'ev2gym', 'data/pv_netherlands.csv')
+        'ev2gym', 'data/pv_ireland.csv') # data/pv_netherlands.csv
     data = pd.read_csv(data_path, sep=',', header=0)
     data.drop(['time', 'local_time'], inplace=True, axis=1)
 
@@ -174,7 +174,7 @@ def generate_pv_generation(env) -> np.ndarray:
     number_of_transformers = env.number_of_transformers
 
     dataset_timescale = 60
-    dataset_starting_date = '2019-01-01 00:00:00'
+    dataset_starting_date = '2023-01-01 00:00:00'
 
     if desired_timescale > dataset_timescale:
         data = data.groupby(
@@ -216,8 +216,106 @@ def generate_pv_generation(env) -> np.ndarray:
 
     for i in range(number_of_transformers):
         new_data['tr_'+str(i)] = data * env.tr_rng.uniform(0.9, 1.1)
-
     return new_data.to_numpy().T
+
+def generate_wind_generation(env) -> np.ndarray:
+    '''
+    This function loads the wind generation of each transformer by loading the data from a file
+    and then adding minor variations to the data
+    '''
+
+    # Load the data
+    data_path = pkg_resources.resource_filename(
+        'ev2gym', 'data/wind_ireland.csv')
+    data = pd.read_csv(data_path, sep=',', header=0)
+    data.drop(['time', 'local_time'], inplace=True, axis=1)
+
+    desired_timescale = env.timescale
+    simulation_length = env.simulation_length
+    simulation_date = env.sim_starting_date.strftime('%Y-%m-%d %H:%M:%S')
+    number_of_transformers = env.number_of_transformers
+
+    dataset_timescale = 60
+    dataset_starting_date = '2023-01-01 00:00:00'
+
+    if desired_timescale > dataset_timescale:
+        data = data.groupby(
+            data.index // (desired_timescale/dataset_timescale)).max()
+    elif desired_timescale < dataset_timescale:
+        # extend the dataset to data.shape[0] * (dataset_timescale/desired_timescale)
+        # by repeating the data every (dataset_timescale/desired_timescale) rows
+        data = data.loc[data.index.repeat(
+            dataset_timescale/desired_timescale)].reset_index(drop=True)
+        # data = data/ (dataset_timescale/desired_timescale)
+
+    # smooth data by taking the mean of every 5 rows
+    data['electricity'] = data['electricity'].rolling(
+        window=60//desired_timescale, min_periods=1).mean()
+    # use other type of smoothing
+    data['electricity'] = data['electricity'].ewm(
+        span=60//desired_timescale, adjust=True).mean()
+
+    # duplicate the data to have two years of data
+    data = pd.concat([data, data], ignore_index=True)
+
+    # add a date column to the dataframe
+    data['date'] = pd.date_range(
+        start=dataset_starting_date, periods=data.shape[0], freq=f'{desired_timescale}min')
+
+    # find year of the data
+    year = int(dataset_starting_date.split('-')[0])
+    # replace the year of the simulation date with the year of the data
+    simulation_date = f'{year}-{simulation_date.split("-")[1]}-{simulation_date.split("-")[2]}'
+
+    simulation_index = data[data['date'] == simulation_date].index[0]
+
+    # select the data for the simulation date
+    data = data[simulation_index:simulation_index+simulation_length]
+
+    # drop the date column
+    data = data.drop(columns=['date'])
+    new_data = pd.DataFrame()
+
+    for i in range(number_of_transformers):
+        new_data['tr_'+str(i)] = data * env.tr_rng.uniform(0.9, 1.1)
+    return new_data.to_numpy().T
+
+def generate_co2_emissions(env) -> np.ndarray:
+    """
+    Loads CO₂ emission intensity data (in gCO₂/kWh) aligned with the simulation setup.
+    """
+
+     # Load CO₂ data
+    data_path = pkg_resources.resource_filename('ev2gym', 'data/co2_intensity_ireland.csv')
+    df = pd.read_csv(data_path)
+    df.columns = df.columns.str.strip()
+    df["Time"] = pd.to_datetime(df["Time"])  # or 'datetime', depending on column name
+    df["month_day"] = df["Time"].dt.strftime('%m-%d %H:%M')  # keep time too
+
+    # Simulation setup
+    sim_length = env.simulation_length
+    timescale = env.timescale
+    sim_start = env.sim_starting_date
+    sim_start = pd.to_datetime(sim_start)
+
+    # Create virtual index for the simulation window, ignoring the year
+    virtual_datetimes = pd.date_range(start=sim_start, periods=sim_length, freq=f"{timescale}min")
+    virtual_keys = virtual_datetimes.strftime('%m-%d %H:%M')
+
+    # Match rows by month-day-hour-minute string
+    df.set_index("month_day", inplace=True)
+    matched_values = df.loc[df.index.intersection(virtual_keys), "co2_intensity"]
+
+    # Pad if not enough values
+    if len(matched_values) < sim_length:
+        print("⚠️ Matching CO₂ intensity by month-day — not enough values, padding.")
+        last_val = matched_values.iloc[-1] if not matched_values.empty else 0
+        padding = np.full(sim_length - len(matched_values), last_val)
+        values = np.concatenate([matched_values.to_numpy(), padding])
+    else:
+        values = matched_values.iloc[:sim_length].to_numpy()
+
+    return values
 
 
 def load_transformers(env) -> List[Transformer]:
@@ -251,6 +349,12 @@ def load_transformers(env) -> List[Transformer]:
     else:
         solar_power = np.zeros((env.number_of_transformers,
                                 env.simulation_length))
+    if env.config['wind_power']['include']:
+        wind_power = generate_wind_generation(env)
+    else:
+        wind_power = np.zeros((env.number_of_transformers,
+                               env.simulation_length))
+    
 
     if env.charging_network_topology:
         # parse the topology file and create the transformers
@@ -266,6 +370,7 @@ def load_transformers(env) -> List[Transformer]:
                                       max_power=env.charging_network_topology[tr]['max_power'],
                                       inflexible_load=inflexible_loads[i, :],
                                       solar_power=solar_power[i, :],
+                                      wind_power=wind_power[i, :],
                                       simulation_length=env.simulation_length
                                       )
 
@@ -284,6 +389,7 @@ def load_transformers(env) -> List[Transformer]:
                                       max_power=env.config['transformer']['max_power'],
                                       inflexible_load=inflexible_loads[i, :],
                                       solar_power=solar_power[i, :],
+                                      wind_power=wind_power[i, :],
                                       simulation_length=env.simulation_length
                                       )
 

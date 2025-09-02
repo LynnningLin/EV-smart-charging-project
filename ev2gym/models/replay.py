@@ -78,9 +78,10 @@ class EvCityReplay():
         for i, tra in enumerate(env.transformers):
             current_from_inflexible = env.tr_inflexible_loads[i,:] * 1000 / tra.voltage
             current_from_solar = env.tr_solar_power[i,:] * 1000 / tra.voltage
-            
-            self.tra_max_amps[i] = tra.max_current - abs(current_from_inflexible) + abs(current_from_solar)
-            self.tra_min_amps[i] = tra.min_current + abs(current_from_inflexible) - abs(current_from_solar)
+            current_from_wind = env.tr_wind_power[i,:] * 1000 / tra.voltage
+
+            self.tra_max_amps[i] = tra.max_current - abs(current_from_inflexible) + abs(current_from_solar) + abs(current_from_wind)
+            self.tra_min_amps[i] = tra.min_current + abs(current_from_inflexible) - abs(current_from_solar) - abs(current_from_wind)
 
         self.port_max_charge_current = np.ones([self.n_cs])
         self.port_min_charge_current = np.ones([self.n_cs])

@@ -4,17 +4,17 @@
 # Simulation Parameters
 ##############################################################################
 timescale: 15 # in minutes per step
-simulation_length: 112 #90 # in steps per simulation
+simulation_length: 96 #90 # in steps per simulation
 
 ##############################################################################
 # Date and Time
 ##############################################################################
 # Year, month, 
-year: 2022 # 2015-2023
+year: 2023 # 2015-2023
 month: 1 # 1-12
 day: 17 # 1-31
 # Whether to get a random date every time the environment is reset
-random_day: True # True or False
+random_day: False # True or False
 
 # Simulation Starting Time
 # Hour and minute do not change after the environment has been reset
@@ -65,8 +65,15 @@ inflexible_loads: # Offices, homes
 
 # PV solar Power
 solar_power:
+  include: False # True or False
+  solar_power_capacity_multiplier_mean: 0.005 
+  forecast_mean: 20 # in percentage of load at time t%
+  forecast_std: 5 # in percentage of load at time t%
+
+# Wind Power
+wind_power:
   include: True # True or False
-  solar_power_capacity_multiplier_mean: 1 # 1 is default, the higher the number the more solar power
+  wind_power_capacity_multiplier_mean: 0.005 
   forecast_mean: 20 # in percentage of load at time t%
   forecast_std: 5 # in percentage of load at time t%
 

@@ -18,6 +18,7 @@ class Transformer():
                  cs_ids=[],  # the charging stations connected to the transformer
                  inflexible_load=np.zeros(96),
                  solar_power=np.zeros(96),
+                 wind_power=np.zeros(96),
                  simulation_length=96
                  ):
         """
@@ -45,6 +46,7 @@ class Transformer():
 
         self.inflexible_load = inflexible_load
         self.solar_power = solar_power
+        self.wind_power = wind_power
 
         self.cs_ids = cs_ids
         self.simulation_length = simulation_length
@@ -63,6 +65,11 @@ class Transformer():
         if env.config['solar_power']['include']:
             self.normalize_pv_generation(env)
             self.generate_pv_generation_forecast(env)
+
+        self.wind_generation_forecast = np.zeros(env.simulation_length)
+        if env.config['wind_power']['include']:
+            self.normalize_wind_generation(env)
+            self.generate_wind_generation_forecast(env)
 
         self.steps_ahead = env.config['demand_response']['notification_of_event_minutes'] // env.timescale
 
@@ -191,9 +198,57 @@ class Transformer():
         '''
         if env.config['solar_power']['include']:
             mult = env.config['solar_power']['solar_power_capacity_multiplier_mean']
-            mult = env.tr_rng.normal(mult, 0.1)
+            mult = env.tr_rng.normal(mult, 0.001)
             self.solar_power = -self.solar_power * \
                 mult * max(self.max_power)
+        print(f"[Transformer {self.id}] Solar power max: {self.solar_power.min()} kW, min: {self.solar_power.max()} kW")
+
+
+    def generate_wind_generation_forecast(self, env) -> None:
+        '''
+        This function is used to generate wind generation forecast using the configuration file
+        '''
+        forecast_uncertainty_mean = env.config['wind_power']['forecast_mean'] / 100 * \
+            self.wind_power
+
+        forecast_uncertainty_std = env.config['wind_power']['forecast_std'] / 100 * \
+            self.wind_power
+
+        self.wind_generation_forecast = np.random.normal(
+            forecast_uncertainty_mean,
+            abs(forecast_uncertainty_std),
+            len(self.wind_power))
+
+
+    def get_load_wind_forecast(self, step, horizon) -> np.array:
+
+        load_forecast = self.inflexible_load_forecast[step:step+horizon]
+        wind_forecast = self.wind_generation_forecast[step:step+horizon]
+
+        if step < len(self.inflexible_load_forecast):
+            load_forecast[0] = self.inflexible_load[step]
+            wind_forecast[0] = self.wind_power[step]
+
+        if len(load_forecast) < horizon:
+            load_forecast = np.append(load_forecast, np.zeros(horizon-len(load_forecast))
+                                      * self.inflexible_load_forecast[-1])
+            wind_forecast = np.append(wind_forecast, np.zeros(horizon-len(wind_forecast))
+                                    * self.wind_generation_forecast[-1])
+
+        return load_forecast, wind_forecast
+
+    def normalize_wind_generation(self, env) -> None:
+        '''
+        Normalize the wind_power using the configuration file and teh max_power of the transformer
+        '''
+        if env.config['wind_power']['include']:
+            mult = env.config['wind_power']['wind_power_capacity_multiplier_mean']
+            mult = env.tr_rng.normal(mult, 0.001)
+            self.wind_power = -self.wind_power * \
+                mult * max(self.max_power)
+        print(f"[Transformer {self.id}] Wind power max: {self.wind_power.min()} kW, min: {self.wind_power.max()} kW")
+
+
 
     def generate_pv_generation_forecast(self, env) -> None:
         '''
@@ -260,7 +315,7 @@ class Transformer():
         self.current_step = step
 
         self.current_power = self.inflexible_load[step] + \
-            self.solar_power[step]
+            self.solar_power[step] + self.wind_power[step]
 
         self.current_amps = (self.current_power * 1000) / self.voltage
 
@@ -304,6 +359,7 @@ class Transformer():
         return f'  - Transformer {self.id}:  {self.min_power[self.current_step]:.1f} / ' +\
             f'{self.current_power:5.1f} (L:{self.inflexible_load[self.current_step]:5.1f},' +\
             f' PV: {self.solar_power[self.current_step]:5.1f},' + \
-            f' EVs: {(self.current_power-self.inflexible_load[self.current_step] - self.solar_power[self.current_step]):5.1f}) /' + \
+            f' Wind: {self.wind_power[self.current_step]:5.1f},' +\
+            f' EVs: {(self.current_power-self.inflexible_load[self.current_step] - self.solar_power[self.current_step] - self.wind_power[self.current_step]):5.1f}) /' + \
             f'{self.max_power[self.current_step]:5.1f} kW' +\
             f'\t CSs: {self.cs_ids}'

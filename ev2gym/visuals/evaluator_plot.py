@@ -714,6 +714,76 @@ def plot_prices(results_path, save_path=None, algorithm_names=None):
                 dpi=60, bbox_inches='tight')
     plt.show()
 
+
+def plot_comparable_EV_CO2(results_path, save_path=None, algorithm_names=None):
+    '''
+    This function plots the CO₂ emissions per EV port over time (in grams).
+    '''
+
+    with open(results_path, 'rb') as f:
+        replay = pickle.load(f)
+
+    plt.close('all')
+    plt.figure(figsize=(10, 7))
+    plt.rc('font', family='serif')
+
+    for index, key in enumerate(replay.keys()):
+        env = replay[key]
+
+        date_range = pd.date_range(start=env.sim_starting_date,
+                                   end=env.sim_starting_date +
+                                   (env.simulation_length - 1) * datetime.timedelta(minutes=env.timescale),
+                                   freq=f'{env.timescale}min')
+        date_range_print = pd.date_range(start=env.sim_starting_date,
+                                         end=env.sim_date,
+                                         periods=10)
+
+        counter = 1
+        dim_x = int(np.ceil(np.sqrt(env.cs)))
+        dim_y = int(np.ceil(env.cs/dim_x))
+        for cs in env.charging_stations:
+            plt.subplot(dim_x, dim_y, counter)
+            df = pd.DataFrame([], index=date_range)
+
+            for port in range(cs.n_ports):
+                # Convert to grams for visualization
+                df[port] = env.port_co2_emission[port, cs.id, :] * 1000
+
+            # Add one step to make the lines pretty
+            df.loc[df.index[-1] + datetime.timedelta(minutes=env.timescale)] = df.iloc[-1]
+
+            for port in range(cs.n_ports):
+                for i, (t_arr, t_dep) in enumerate(env.port_arrival[f'{cs.id}.{port}']):
+                    t_dep = t_dep + 1
+                    if t_dep > len(df):
+                        t_dep = len(df)
+                    y = df[port].values.T[t_arr:t_dep]
+                    y = np.concatenate([np.zeros(t_arr), y, np.zeros(len(df) - t_dep)])
+                    plt.step(df.index,
+                             y,
+                             where='post',
+                             color=color_list[index],
+                             marker=marker_list[index],
+                             label=algorithm_names[index])
+
+            plt.title(f'Charging Station {cs.id + 1}', fontsize=24)
+            plt.ylabel('CO₂ Emission (g)', fontsize=24)
+            plt.xlim([env.sim_starting_date, env.sim_date])
+            plt.xticks(ticks=date_range_print,
+                       labels=[f'{d.hour:2d}:{d.minute:02d}' for d in date_range_print],
+                       rotation=45,
+                       fontsize=22)
+            counter += 1
+
+    plt.legend(loc='upper center', bbox_to_anchor=(1.1, -0.15),
+               fancybox=True, shadow=True, ncol=5, fontsize=24)
+    plt.grid(True, which='minor', axis='both')
+    plt.tight_layout()
+
+    fig_name = f'{save_path}/EV_CO2_Emission.png'
+    plt.savefig(fig_name, format='png', dpi=60, bbox_inches='tight')
+
+
 if __name__ == "__main__":
 
     plot_total_power_V2G(results_path='E:/GitHub\ev2gym/results/eval_5cs_1tr_V2G_MPC_5_algos_1_exp_2024_03_03_727260/plot_results_dict.pkl',
